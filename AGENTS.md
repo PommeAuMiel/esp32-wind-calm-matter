@@ -26,6 +26,13 @@ Une compilation CI ne constitue pas une autorisation d'installer un firmware.
 par OTA sur l'unité du mainteneur et ses archives sont gelées. Elle corrige la
 sélection des vitesses 1 et 4 depuis HA ; le reste du comportement est celui de 40005.
 
+La branche de revue de décembre 2026 prépare 40007 (non compilée localement,
+non installée) : mode verrouillé quand le blob de commissioning est inutilisable
+sur un nœud déjà appairé (attribut santé 27, schéma 3), confirmation d'une image
+OTA conditionnée au rattachement Thread (`BootValidation.h`, 5 min), signature
+d'application optionnelle (`SIGNING.md`, `SIGNED_IMAGES_FROM` dans
+`version.cmake`) et plan d'intervention USB (`docs/USB-HARDENING.md`).
+
 Couplage FanControl du SDK. Le serveur ESP-Matter dérive lui-même
 `SpeedSetting = ceil(6 × PercentSetting / 100)` et
 `PercentSetting = floor(SpeedSetting × 100 / 6)`, puis rappelle le callback
@@ -42,10 +49,11 @@ modéliser les écritures dérivées et leurs callbacks.
 
 Préparer une release, dans cet ordre :
 
-1. Changer ensemble `version.cmake`, `-mi` dans `sdkconfig.defaults`,
-   `BASE_VERSION`/`TARGET_VERSION` de `tools/ha_ota.py`, la version simulée
-   dans `tests/test_ha_health.py` et les documents qui nomment la version.
-2. `python3 tools/thread_ota.py build`, `verify`, puis toutes les suites.
+1. Changer `version.cmake` et `-mi` dans `sdkconfig.defaults` (la validation
+   exige `-mi` = version - 1). `tools/ha_ota.py` et les tests lisent ces deux
+   valeurs ; mettre à jour les documents qui nomment la version.
+2. `python3 tools/thread_ota.py build` (avec `--signing-key` dès que
+   `SIGNED_IMAGES_FROM` est atteint), `verify`, puis toutes les suites.
 3. Geler l'archive avant toute autre modification : copier les fichiers des
    sections `sources` et `sdk_inputs` du manifeste sous `sources/` et
    `sdk-inputs/` de `build/WindCalmThreadOTA-<version>/`, puis exécuter
@@ -60,11 +68,19 @@ adresse a pu changer. Ne mettre à jour l'accès qu'après avoir constaté que l
 clé d'hôte présentée est identique à celle de `known_hosts` ; ne jamais
 accepter une clé différente.
 
-Pistes relevées en revue, non traitées :
+Pistes restantes après la revue de décembre 2026 :
 
-- La validation d'une image après OTA n'exige pas le rattachement Thread : un
-  firmware qui démarre sans radio fonctionnelle serait confirmé.
-- Ni Secure Boot, ni chiffrement flash, ni image signée : l'authenticité d'une
-  OTA repose sur les droits de la fabric Matter.
-- `docs/HARDWARE.md` ne mentionne ni fusible ni isolation pour l'alimentation secteur.
-- `TuyaProtocol.h` est dupliqué entre `WindCalmController` et `WindCalmProtocolTest`.
+- Signature : adoptée à partir de 40007 (`SIGNED_IMAGES_FROM`). La clé reste chez
+  le mainteneur sous `private/keys/` ; la CI compile sans clé avec
+  `WINDCALM_UNSIGNED_COMPILE_CHECK=1`, sortie marquée non distribuable.
+- Secure Boot matériel, chiffrement flash/NVS et agrandissement de la NVS :
+  intervention USB décrite dans `docs/USB-HARDENING.md`, non réalisée.
+- `TuyaProtocol.h` n'est pas dupliqué : `WindCalmController/TuyaProtocol.h` est un
+  lien symbolique (cloner sous Windows avec `core.symlinks=true`).
+- Ne pas remplacer la fabrication du secteur otadata de `USB-RECOVERY.txt` par
+  `otatool.py switch_ota_partition` : ce dernier laisse l'état UNDEFINED et
+  supprime la protection de rollback, alors que le plan écrit l'état NEW.
+- Les clusters Groups/Scenes/Binding/LevelControl/ColorControl/ModeSelect sont
+  requis (endpoint lumière, teintes, références du SDK) : ne pas les retirer.
+- `CONFIG_ENABLE_TEST_SETUP_PARAMS=y` reste nécessaire (sel/itérations du
+  provider de base) ; la protection est `PAIRING_AUTOSTART=n`.

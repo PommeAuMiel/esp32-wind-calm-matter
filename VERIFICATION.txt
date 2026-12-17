@@ -24,6 +24,13 @@ utilisateur de stabilité ne suffit pas à qualifier tous les cas de panne.
 La sélection absolue de couleur n'est pas validée : le panneau LED peut changer
 la teinte au ON/OFF et ne restitue pas toujours la même couleur pour un même mode.
 
+Release 40007 préparée (décembre 2026), non validée sur appareil
+
+- Mode verrouillé de commissioning, critère Thread de confirmation OTA, attribut
+  santé 27 et signature optionnelle : couverts par tests hôte et faux SDK
+  seulement. Compilation ESP32-C6 confiée à la CI ; aucun essai radio, rollback
+  forcé ni OTA signée réalisé.
+
 Validation logicielle
 
 Les tests hôte couvrent protocole Tuya, confirmations, limites et délais,

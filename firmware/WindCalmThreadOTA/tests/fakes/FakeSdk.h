@@ -122,7 +122,8 @@ constexpr size_t kSHA256_Hash_Length=32;
 class Hash_SHA256_stream {
  public:CHIP_ERROR Begin(){memset(bytes,0,32);offset=0;return mock::beginError;}
  CHIP_ERROR AddData(ByteSpan block){if(mock::addError)return mock::addError;
-  for(size_t i=0;i<block.size();++i)bytes[(offset++)%32]^=block.data()[i];return CHIP_NO_ERROR;}
+  for(size_t i=0;i<block.size();++i){bytes[(offset++)%32]^=block.data()[i];}
+  return CHIP_NO_ERROR;}
  CHIP_ERROR Finish(MutableByteSpan&span){if(mock::finishError)return mock::finishError;memcpy(span.data(),bytes,32);return CHIP_NO_ERROR;}
  private:uint8_t bytes[32]{};size_t offset=0;
 };
@@ -134,7 +135,9 @@ class Configuration {public:CHIP_ERROR GetSoftwareVersion(uint32_t&v){v=40000;re
 inline InstanceInfo info;inline Configuration config;
 inline InstanceInfo*GetDeviceInstanceInfoProvider(){return &info;}inline Configuration&ConfigurationMgr(){return config;}
 class Platform {public:CHIP_ERROR ScheduleWork(void(*callback)(intptr_t),intptr_t arg){
- if(mock::queueError)return mock::queueError;mock::queue.push_back([callback,arg]{callback(arg);});return CHIP_NO_ERROR;}};
+ if(mock::queueError){return mock::queueError;}
+ mock::queue.push_back([callback,arg]{callback(arg);});
+ return CHIP_NO_ERROR;}};
 inline Platform platform;inline Platform&PlatformMgr(){return platform;}
 }
 class OTARequestorInterface {

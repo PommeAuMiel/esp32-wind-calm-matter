@@ -35,5 +35,23 @@ int main() {
   Fake::state = Fake::State{}; assert(configureDeviceCommissioning(first));
   Fake::state.pin = 20202021;
   assert(!verifyDeviceCommissioning(first) && Fake::state.closed && !Fake::state.locks);
-  puts("Commissioning: synthetic first boot, reuse, corrupt NVS, write/read failures, entropy cleanup and provider fallback passed");
+  // Lockdown: an unprovisioned node stays closed and must fail; no handler.
+  Fake::state = Fake::State{};
+  assert(!enterCommissioningLockdown() && Fake::state.closed && !Fake::state.handlers && !Fake::state.locks);
+  // A commissioned node keeps operating; later basic windows (test PIN) close,
+  // enhanced windows opened by an authenticated administrator stay open.
+  Fake::state = Fake::State{}; Fake::state.fabrics = 1;
+  assert(enterCommissioningLockdown() && Fake::state.handlers == 1 && !Fake::state.locks);
+  auto handler = reinterpret_cast<void (*)(const chip::DeviceLayer::ChipDeviceEvent *, intptr_t)>(Fake::state.handler);
+  const chip::DeviceLayer::ChipDeviceEvent opened{chip::DeviceLayer::DeviceEventType::kCommissioningWindowOpened};
+  const chip::DeviceLayer::ChipDeviceEvent removed{chip::DeviceLayer::DeviceEventType::kFabricRemoved};
+  Fake::state.closes = 0; Fake::state.basicWindow = true; Fake::state.locks = 1;
+  handler(&removed, 0); assert(Fake::state.basicWindow && !Fake::state.closes);
+  handler(&opened, 0); assert(!Fake::state.basicWindow && Fake::state.closes == 1);
+  handler(&opened, 0); assert(Fake::state.closes == 1); // Enhanced window untouched.
+  Fake::state.locks = 0;
+  // Without a guard handler the node must not claim a safe lockdown.
+  Fake::state = Fake::State{}; Fake::state.fabrics = 1; Fake::state.handlerError = 3;
+  assert(!enterCommissioningLockdown() && !Fake::state.locks);
+  puts("Commissioning: synthetic first boot, reuse, corrupt NVS, write/read failures, entropy cleanup and provider fallback and lockdown passed");
 }

@@ -17,7 +17,14 @@ vérifié. Le nœud Matter et les entités sont ceux de cette configuration loca
 pas des identifiants universels. Reprendre l'exemple public puis renseigner les
 valeurs de l'installation ; exemple : home-assistant/ha_ssh.example.json.
 L'adresse 192.0.2.10 et les chemins/compte/nœud de l'exemple sont fictifs.
-Les chemins clé/known_hosts doivent désigner des fichiers existants protégés.
+Les chemins clé/known_hosts doivent désigner des fichiers existants protégés ;
+le client refuse une clé privée lisible par le groupe ou les autres (mode 600).
+Cette clé est le secret le plus puissant de la chaîne : elle donne le token
+Supervisor, donc l'administration de la fabric Matter et la distribution d'OTA.
+Préférer une clé matérielle FIDO2 (ssh-keygen -t ed25519-sk, toucher requis,
+compatible avec BatchMode) ou, à défaut, une clé protégée par passphrase et
+chargée dans ssh-agent. Éviter l'option verify-required, qui demande un PIN
+incompatible avec BatchMode. Ne pas réutiliser cette clé ailleurs.
 Vérifier explicitement la clé d'hôte lors de l'établissement initial de confiance ;
 le client refuse ensuite une clé inattendue, sans acceptation silencieuse.
 Ne pas ajouter le fichier réel à Git. L'API Matter
@@ -47,9 +54,10 @@ l'état physique de la lampe.
 
 Préparer une release
 
-Changer ensemble version.cmake, la borne minimale dans sdkconfig.defaults et
-les gardes base/cible du client. Contrat de la dernière release : source 40005/4.0.5-thread-ota,
-cible 40006/4.0.6-thread-ota, minimum applicable 40005. Préserver identité,
+Changer version.cmake et la borne minimale -mi dans sdkconfig.defaults ; le
+client lit ses gardes base/cible dans ces deux fichiers. Contrat préparé :
+source 40006/4.0.6-thread-ota, cible 40007/4.0.7-thread-ota, minimum
+applicable 40006 (40007 n'est pas encore compilée par le mainteneur ni installée). Préserver identité,
 endpoints, table à deux slots et interfaces NVS compatibles. Ne jamais réutiliser
 une version distribuée avec un autre contenu, ni modifier seulement son en-tête.
 La 40006 corrige la sélection des vitesses 1 et 4 depuis HA ; elle a été
@@ -63,7 +71,9 @@ Les archives 40000/40001/40002/40003/40004/40005/40006 restent gelées et se vé
   python3 firmware/WindCalmThreadOTA/tests/test_ota.py
   python3 firmware/WindCalmThreadOTA/tests/test_release.py
 
-La sortie courante est build/WindCalmThreadOTA-40006/windcalm-40006.ota.
+La sortie courante est build/WindCalmThreadOTA-40007/windcalm-40007.ota.
+Après installation de 40007, la confirmation de l'image peut prendre jusqu'à
+5 minutes (rattachement Thread exigé) ; le passage à Idle est donc plus tardif.
 Prendre SHA256_CONTENEUR dans le manifeste : SHA du conteneur COMPLET,
 pas celui de son payload .bin. Archiver manifeste/sources/images, hors Git.
 

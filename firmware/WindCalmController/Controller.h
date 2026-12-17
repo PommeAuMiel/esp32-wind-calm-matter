@@ -10,6 +10,7 @@ class Controller {
   bool fanPending = false, lightPending = false, directionPending = false;
   bool temperaturePending = false, beepsPending = false;
   static constexpr uint32_t StopDwellMs = 10000;
+  static constexpr uint32_t CommandTimeoutMs = 3000;
   uint32_t confirmations = 0, cancellations = 0, timeouts = 0, requests = 0;
   uint8_t lastLevel = 3;
   void start(uint32_t now) { session.start(now); reconcile(); monitorStop(now); }
@@ -19,25 +20,23 @@ class Controller {
     // Prototype emulation: Tuya local network available (03), no cloud claim (04).
     // Independent of HA. Confirm actual MCU accepts this status on the real unit.
     if (session.phase == Phase::Network) session.prepareNetworkStatus(3);
-    if ((fanPending && uint32_t(now - fanAt_) >= 3000) ||
-        (lightPending && uint32_t(now - lightAt_) >= 3000) ||
-        (directionPending && uint32_t(now - directionAt_) >= 3000) ||
-        (temperaturePending && uint32_t(now - temperatureAt_) >= 3000) ||
-        (beepsPending && uint32_t(now - beepsAt_) >= 3000)) {
-      if (fanPending && uint32_t(now - fanAt_) >= 3000) { fanPending = false; ++timeouts; }
-      if (lightPending && uint32_t(now - lightAt_) >= 3000) { lightPending = false; ++timeouts; }
-      if (directionPending && uint32_t(now - directionAt_) >= 3000) {
-        directionPending = false; ++timeouts;
-        // Direction is uncertain: require a fresh DP63 before allowing controls again.
-        session.confirmed.known &= uint8_t(~8u); session.phase = Phase::Datapoints;
-        stoppedTracked_ = false;
-      }
-      if (temperaturePending && uint32_t(now - temperatureAt_) >= 3000) {
-        temperaturePending = false; session.confirmed.known &= uint8_t(~16u); ++timeouts;
-      }
-      if (beepsPending && uint32_t(now - beepsAt_) >= 3000) {
-        beepsPending = false; session.confirmed.known &= uint8_t(~32u); ++timeouts;
-      }
+    // Each confirmation window is CommandTimeoutMs; an expired one is dropped
+    // and counted. Uncertain direction/temperature/beeps lose their known bit.
+    bool expired = false;
+    const auto timedOut = [&](bool &pending, uint32_t at) {
+      if (!pending || uint32_t(now - at) < CommandTimeoutMs) return false;
+      pending = false; ++timeouts; expired = true; return true;
+    };
+    timedOut(fanPending, fanAt_);
+    timedOut(lightPending, lightAt_);
+    if (timedOut(directionPending, directionAt_)) {
+      // Direction is uncertain: require a fresh DP63 before allowing controls again.
+      session.confirmed.known &= uint8_t(~KnownBit::Direction); session.phase = Phase::Datapoints;
+      stoppedTracked_ = false;
+    }
+    if (timedOut(temperaturePending, temperatureAt_)) session.confirmed.known &= uint8_t(~KnownBit::Temperature);
+    if (timedOut(beepsPending, beepsAt_)) session.confirmed.known &= uint8_t(~KnownBit::Beeps);
+    if (expired) {
       // Readback only; NEVER automatically retry or replay a motor/light command.
       Frame query; encode(8, nullptr, 0, query); extraQuery_ = query; queryPending_ = true;
     }
@@ -47,7 +46,7 @@ class Controller {
     // Speed first, then switch. No command is generated at startup/reconnect.
     if (level && !session.prepareControl(62, level, true)) { reconcile(); return false; }
     if (!session.prepareControl(60, level ? 1 : 0, true)) { reconcile(); return false; }
-    targetFan_ = level; fanWaiting_ = level ? 6 : 2; fanAt_ = now;
+    targetFan_ = level; fanWaiting_ = level ? KnownBit::Fan | KnownBit::Speed : KnownBit::Fan; fanAt_ = now;
     fanPending = true; stoppedTracked_ = false;
     if (level) lastLevel = level;
     ++requests; return true;
@@ -67,11 +66,11 @@ class Controller {
     readbackAt_ = now; readbackTracked_ = true; return true;
   }
   bool requestTemperature(uint16_t value, uint32_t now) {
-    if (!(session.confirmed.known & 16) || !session.prepareControl(23,value,true)) return false;
+    if (!(session.confirmed.known & KnownBit::Temperature) || !session.prepareControl(23,value,true)) return false;
     targetTemperature_ = value; temperatureAt_ = now; temperaturePending = true; ++requests; return true;
   }
   bool requestBeeps(bool enabled, uint32_t now) {
-    if (!(session.confirmed.known & 32) || !session.prepareControl(66,enabled ? 1 : 0,true)) return false;
+    if (!(session.confirmed.known & KnownBit::Beeps) || !session.prepareControl(66,enabled ? 1 : 0,true)) return false;
     targetBeeps_ = enabled; beepsAt_ = now; beepsPending = true; ++requests; return true;
   }
   bool mayReverse(uint32_t now) const {
@@ -138,30 +137,30 @@ class Controller {
     revision_ = session.reportRevision;
     const auto &s = session.confirmed;
     const uint8_t mask = session.reportMask;
-    if (temperaturePending && (mask & 16)) {
+    if (temperaturePending && (mask & KnownBit::Temperature)) {
       if (s.temperature == targetTemperature_) ++confirmations; else ++cancellations;
       temperaturePending = false;
     }
-    if (beepsPending && (mask & 32)) {
+    if (beepsPending && (mask & KnownBit::Beeps)) {
       if (s.beeps == targetBeeps_) ++confirmations; else ++cancellations;
       beepsPending = false;
     }
-    if (directionPending && (mask & 8)) {
+    if (directionPending && (mask & KnownBit::Direction)) {
       if (s.direction == targetDirection_) ++confirmations; else ++cancellations;
       directionPending = false;
     }
-    if ((mask & 4) && s.speed) lastLevel = s.speed;
-    if (lightPending && (mask & 1)) {
+    if ((mask & KnownBit::Speed) && s.speed) lastLevel = s.speed;
+    if (lightPending && (mask & KnownBit::Light)) {
       if (s.light == targetLight_) ++confirmations; else ++cancellations;
       lightPending = false;
     }
     if (fanPending) {
       bool mismatch = false;
-      if (mask & 2) {
-        mismatch |= s.fan != (targetFan_ != 0); fanWaiting_ &= uint8_t(~2u);
+      if (mask & KnownBit::Fan) {
+        mismatch |= s.fan != (targetFan_ != 0); fanWaiting_ &= uint8_t(~KnownBit::Fan);
       }
-      if ((mask & 4) && targetFan_) {
-        mismatch |= s.speed != targetFan_; fanWaiting_ &= uint8_t(~4u);
+      if ((mask & KnownBit::Speed) && targetFan_) {
+        mismatch |= s.speed != targetFan_; fanWaiting_ &= uint8_t(~KnownBit::Speed);
       }
       if (mismatch) { fanPending = false; ++cancellations; }
       else if (!fanWaiting_) { fanPending = false; ++confirmations; }

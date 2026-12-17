@@ -13,6 +13,11 @@ Commissioning et accès
   validées et conservées en NVS. Pas de repli silencieux sur le PIN de test.
 - Conservation de l'appairage pendant une mise à jour applicative compatible.
   Une corruption d'identité doit rester une erreur, pas fabriquer une identité.
+  Depuis 40007, un nœud déjà appairé dont les identifiants sont inutilisables
+  continue de fonctionner, BLE coupé et fenêtres de commissioning basiques
+  refermées (elles utiliseraient le PIN de test) ; l'attribut santé 27 le
+  signale. Un nœud non appairé reste bloqué. Un appui de 5 s sur BOOT efface la
+  NVS et régénère les identifiants.
 - Matter CASE chiffre/authentifie le pair ; ACL autorise les opérations.
 - BLE reste disponible pour l'appairage. La suppression du Bluetooth enlèverait
   ce moyen de commissioning ; elle n'est pas présentée comme une optimisation.
@@ -23,9 +28,13 @@ L'image est contrôlée pour VID/PID, projet, version numérique et texte, plage
 applicable, taille, descripteur ESP32-C6, checksum et SHA-256. Le wrapper OTA
 vérifie le flux puis les octets du slot avant application. Les deux slots et
 le rollback au démarrage sont conservés ; l'image devient VALID après progrès
-local sain, sans exiger la disponibilité de HA.
+local sain, sans exiger la disponibilité de HA. Depuis 40007, un nœud qui
+possède un dataset Thread doit aussi s'y rattacher dans les 5 minutes, sinon
+retour à l'image précédente.
 
 Une empreinte SHA vérifie l'intégrité, pas la signature indépendante de l'éditeur.
+Une signature RSA d'application, vérifiée par l'image en cours avant Apply et
+sans eFuse, est disponible en option : firmware/WindCalmThreadOTA/SIGNING.md.
 Les certificats Matter sont de développement. Secure Boot, chiffrement de flash
 et chiffrement NVS ne sont pas activés ; aucun eFuse n'est modifié. Un
 administrateur autorisé de la fabric peut distribuer une autre image compatible.

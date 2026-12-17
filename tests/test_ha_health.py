@@ -216,6 +216,20 @@ class TrackerTests(unittest.TestCase):
         result = tracker.update(sample(uptime=400, **dict(vendor, supervisor_state=5)), 1300)
         self.assertIn("runtime_recovering", result["alerts"])
 
+    def test_schema_three_reports_commissioning_lockdown(self):
+        tracker = health.HealthTracker(180)
+        vendor = dict(health_schema=3, tuya_ready=True, known_mask=63, loop_progress=90,
+                      matter_progress=40, supervisor_state=1, commissioning_locked=True)
+        result = tracker.update(sample(**vendor), 1000)
+        self.assertTrue(result["native_health_available"])
+        self.assertIn("commissioning_locked", result["alerts"])
+        self.assertEqual(result["health_state"], "warning")
+        result = tracker.update(sample(uptime=160, **dict(vendor, commissioning_locked=False,
+                                                          loop_progress=91, matter_progress=41)), 1060)
+        self.assertNotIn("commissioning_locked", result["alerts"])
+        self.assertIn("0/{}/27".format(health.HEALTH_CLUSTER), health.VENDOR_FIELDS)
+        self.assertIs(health.VENDOR_FIELDS["0/{}/27".format(health.HEALTH_CLUSTER)][1], bool)
+
     def test_detached_thread_incomplete_controller_and_clock_changes_are_explicit(self):
         tracker = health.HealthTracker(180)
         result = tracker.update(sample(role=1, health_schema=1, known_mask=1, tuya_ready=False), 1000)
@@ -268,6 +282,9 @@ class MonitorTests(unittest.TestCase):
             root = Path(directory); (root / "tools").mkdir(); (root / "private/access").mkdir(parents=True)
             for name in ("ha_ota.py", "ha_health.py", "ha_access.py", "ha_presentation.py"):
                 shutil.copy(source_root / "tools" / name, root / "tools" / name)
+            (root / "firmware/WindCalmThreadOTA").mkdir(parents=True)
+            for name in ("version.cmake", "sdkconfig.defaults"):
+                shutil.copy(source_root / "firmware/WindCalmThreadOTA" / name, root / "firmware/WindCalmThreadOTA" / name)
             (root / "tools/thread_ota.py").write_text("def read_tlv_header(data):\n    return {},b''\n")
             (root / "tools/ha_ws_remote.py").write_text('''class WebSocket:
     @classmethod
@@ -280,7 +297,7 @@ class MonitorTests(unittest.TestCase):
         if request['command']=='get_node':
             value={'node_id':9,'available':True,'attributes':{'0/42/2':1}}
         else:
-            fields={'0/40/9':40005,'0/40/10':'4.0.5-thread-ota','0/40/2':65521,'0/40/4':32768,
+            fields={'0/40/9':''' + repr(ota.BASE_VERSION) + ''','0/40/10':''' + repr(ota.BASE_STRING) + ''','0/40/2':65521,'0/40/4':32768,
                     '0/51/1':4,'0/51/2':1000,'0/53/0':15,'0/53/1':5}
             value={path:fields.get(path) for path in request['args']['attribute_path']}
         return {'message_id':request['message_id'],'result':value}
@@ -289,6 +306,7 @@ class MonitorTests(unittest.TestCase):
 ''')
             for name in ("identity", "known_hosts"):
                 (root / name).touch()
+            (root / "identity").chmod(0o600)
             config = {"host": "192.0.2.1", "user": "maintenance", "port": 22, "node_id": 9,
                       "identity_file": str(root / "identity"), "known_hosts_file": str(root / "known_hosts")}
             (root / "private/access/ha_ssh.json").write_text(json.dumps(config))

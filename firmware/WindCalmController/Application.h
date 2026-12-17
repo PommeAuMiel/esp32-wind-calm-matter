@@ -17,4 +17,6 @@ void begin(const Config &config);
 void tick();
 Snapshot snapshot();
 bool endpointsMatch();
+// Safe from any task: true when the device runs without usable setup credentials.
+bool commissioningLockedDown();
 }
