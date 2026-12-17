@@ -34,7 +34,7 @@ def esp_image(version=ota.TARGET_STRING, project=ota.PROJECT_NAME, chip=13):
 
 def container(payload=None, version=ota.TARGET_VERSION, version_string=ota.TARGET_STRING,
               minimum=ota.BASE_VERSION, vendor=ota.VID, digest=None):
-    payload = esp_image() if payload is None else payload
+    payload = default_payload() if payload is None else payload
     fields = {0: vendor, 1: ota.PID, 2: version, 3: version_string, 4: len(payload),
               5: minimum, 8: 1, 9: digest or hashlib.sha256(payload).digest()}
     tlv = bytearray(b"\x15")
@@ -98,12 +98,18 @@ def signed_image(image=None, magic=0xE7, version=0x02, digest=None, pad=b"\xff")
     return bytes(unsigned) + bytes(sector)
 
 
+def default_payload():
+    """The release image as distributed: signed once SIGNED_IMAGES_FROM is reached."""
+    return signed_image() if ota.REQUIRE_SIGNED else esp_image()
+
+
 class SignedImageTests(unittest.TestCase):
     def test_signed_layout_is_accepted_and_reported(self):
         payload = signed_image()
         value = ota.validate_image_bytes(container(payload))
         self.assertTrue(value["signed"])
-        self.assertFalse(ota.validate_image_bytes(container())["signed"])
+        with patch.object(ota, "REQUIRE_SIGNED", False):
+            self.assertFalse(ota.validate_image_bytes(container(esp_image()))["signed"])
 
     def test_signature_sector_tampering_is_rejected(self):
         for payload, reason in (
@@ -120,7 +126,7 @@ class SignedImageTests(unittest.TestCase):
     def test_unsigned_image_is_refused_once_signing_is_required(self):
         with patch.object(ota, "REQUIRE_SIGNED", True):
             with self.assertRaises(ota.GuardError) as caught:
-                ota.validate_image_bytes(container())
+                ota.validate_image_bytes(container(esp_image()))
             self.assertEqual(str(caught.exception), "esp_signature_required")
             self.assertTrue(ota.validate_image_bytes(container(signed_image()))["signed"])
 
@@ -139,7 +145,7 @@ class ImageTests(unittest.TestCase):
         value = ota.validate_image_bytes(data, expected)
         self.assertEqual(value["version"], ota.TARGET_VERSION)
         self.assertEqual(value["min_applicable_version"], ota.BASE_VERSION)
-        self.assertEqual(value["payload_sha256"], hashlib.sha256(esp_image()).hexdigest())
+        self.assertEqual(value["payload_sha256"], hashlib.sha256(default_payload()).hexdigest())
         with self.assertRaises(ota.GuardError):
             ota.validate_image_bytes(data, "0" * 64)
 

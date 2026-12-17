@@ -49,8 +49,12 @@ class SigningTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 thread_ota.signature_sector(bad)
 
-    def test_signing_requirement_is_declared_and_not_yet_adopted(self):
-        self.assertEqual(thread_ota.signing_required_from(), 0)
+    def test_signing_requirement_is_declared_and_adopted_from_40007(self):
+        self.assertEqual(thread_ota.signing_required_from(), 40007)
+        with patch.dict("os.environ", {"WINDCALM_UNSIGNED_COMPILE_CHECK": "1"}):
+            self.assertTrue(thread_ota.unsigned_compile_check())
+        with patch.dict("os.environ", {"WINDCALM_UNSIGNED_COMPILE_CHECK": "0"}):
+            self.assertFalse(thread_ota.unsigned_compile_check())
         with tempfile.TemporaryDirectory() as directory, patch.object(thread_ota, "PROJECT", Path(directory)):
             (Path(directory) / "version.cmake").write_text("set(PROJECT_VER_NUMBER 40008)\n")
             with self.assertRaises(ValueError):

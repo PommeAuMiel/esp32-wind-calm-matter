@@ -1,4 +1,8 @@
-# Signature des images OTA (optionnelle, sans eFuse)
+# Signature des images OTA (sans eFuse)
+
+État : adoptée à partir de la release 40007 (`SIGNED_IMAGES_FROM 40007`).
+La CI compile sans clé (`WINDCALM_UNSIGNED_COMPILE_CHECK=1`) ; ce build est
+marqué `distributable: false` et refusé par `ha_ota.py`.
 
 Sans signature, l'authenticité d'une OTA repose uniquement sur la fabric Matter :
 un administrateur de la fabric (donc quiconque contrôle Home Assistant) peut

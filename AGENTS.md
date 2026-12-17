@@ -70,7 +70,9 @@ accepter une clé différente.
 
 Pistes restantes après la revue de décembre 2026 :
 
-- Signature : prête mais non adoptée ; décision et clé du mainteneur requises.
+- Signature : adoptée à partir de 40007 (`SIGNED_IMAGES_FROM`). La clé reste chez
+  le mainteneur sous `private/keys/` ; la CI compile sans clé avec
+  `WINDCALM_UNSIGNED_COMPILE_CHECK=1`, sortie marquée non distribuable.
 - Secure Boot matériel, chiffrement flash/NVS et agrandissement de la NVS :
   intervention USB décrite dans `docs/USB-HARDENING.md`, non réalisée.
 - `TuyaProtocol.h` n'est pas dupliqué : `WindCalmController/TuyaProtocol.h` est un

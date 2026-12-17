@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 60
     env:
       PYTHONDONTWRITEBYTECODE: '1'
+      # No signing key in CI: compile-only, output marked non-distributable.
+      WINDCALM_UNSIGNED_COMPILE_CHECK: '1'
       ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
     steps:

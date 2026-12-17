@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -63,6 +64,12 @@ def signing_fragment(key):
     lines = ["CONFIG_" + name + "=y" for name in SIGNING_SETTINGS]
     lines.append('CONFIG_SECURE_BOOT_SIGNING_KEY="' + str(key) + '"')
     return "\n".join(lines) + "\n"
+
+
+def unsigned_compile_check():
+    """CI has no signing key: it may compile a release that must be signed,
+    but the output is marked non-distributable and ha_ota.py refuses it."""
+    return os.environ.get("WINDCALM_UNSIGNED_COMPILE_CHECK") == "1"
 
 
 def image_is_signed(config):
@@ -237,7 +244,7 @@ def verify_artifacts():
                          if line.startswith("CONFIG_") and "=" in line)
     signed = image_is_signed(config_values)
     required_from = signing_required_from()
-    if required_from and project_version()[0] >= required_from and not signed:
+    if required_from and project_version()[0] >= required_from and not signed and not unsigned_compile_check():
         raise ValueError("This release must be signed (SIGNED_IMAGES_FROM in version.cmake)")
     fields,payload = read_tlv_header(ota.read_bytes())
     if payload != app.read_bytes() or fields.get(4) != len(payload) or fields.get(8) != 1 or fields.get(9) != hashlib.sha256(payload).digest():
@@ -280,6 +287,7 @@ def verify_artifacts():
             "slot_bytes":SLOT_BYTES,"application_bytes":len(payload),"slot_margin_bytes":SLOT_BYTES-len(payload),
             "ota_bytes":ota.stat().st_size,"payload_sha256":hashlib.sha256(payload).hexdigest(),
             "partitions":entries,"signed":signed,"signing_public_key_sha256":signature_digest,
+            "distributable":signed or not (required_from and version >= required_from),
             "hardware_tested":False,"flashed":False}
 
 
@@ -288,7 +296,8 @@ def run(action, build_dir=None, live=False, signing_key=None):
     BUILD = resolve_build_dir(BUILD if build_dir is None else build_dir)
     key = resolve_signing_key(signing_key)
     required_from = signing_required_from()
-    if action == "build" and required_from and project_version()[0] >= required_from and key is None:
+    if (action == "build" and required_from and project_version()[0] >= required_from and key is None
+            and not unsigned_compile_check()):
         raise ValueError("Release " + str(project_version()[0]) + " must be signed: pass --signing-key")
     if action != "verify":
         validate_release_config((PROJECT/"sdkconfig.defaults").read_text())
