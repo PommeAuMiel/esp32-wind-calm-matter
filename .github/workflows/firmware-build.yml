@@ -40,9 +40,22 @@ jobs:
               'https://ftp.osuosl.org/pub/ubuntu/' \
               'https://mirrors.kernel.org/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
           fi
+          # Most packages ship with the runner image: touch APT only for what is missing,
+          # and bound every APT call so a hanging mirror fails fast instead of eating the job.
+          missing=()
+          for package in flex bison gperf libffi-dev libssl-dev libusb-1.0-0; do
+            dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'install ok installed' || missing+=("$package")
+          done
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "All build prerequisites already installed"
+            exit 0
+          fi
+          echo "Missing: ${missing[*]}"
           apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
-          sudo apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update
-          sudo apt-get "${apt_options[@]}" install -y flex bison gperf libffi-dev libssl-dev libusb-1.0-0
+          if ! sudo timeout 90 apt-get "${apt_options[@]}" install -y --no-install-recommends "${missing[@]}"; then
+            sudo timeout 150 apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update
+            sudo timeout 90 apt-get "${apt_options[@]}" install -y --no-install-recommends "${missing[@]}"
+          fi
       - name: Install pinned isolated SDK
         run: python tools/bootstrap_sdk.py
       - name: Compile the ESP32-C6 application
