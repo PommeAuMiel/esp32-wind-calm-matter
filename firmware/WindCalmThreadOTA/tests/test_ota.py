@@ -23,6 +23,15 @@ class OtaTests(unittest.TestCase):
                             str(Path(__file__).with_name("policy_test.cpp")),"-o",str(exe)],check=True)
             subprocess.run([str(exe)],check=True)
 
+    def test_boot_validation_requires_thread_reattachment(self):
+        compiler=shutil.which("clang++") or shutil.which("c++")
+        self.assertTrue(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            exe=Path(directory)/"boot"
+            subprocess.run([compiler,"-std=c++17","-Wall","-Wextra","-Werror","-fsanitize=address,undefined",
+                            str(Path(__file__).with_name("boot_test.cpp")),"-o",str(exe)],check=True)
+            subprocess.run([str(exe)],check=True)
+
     def test_actual_wrapper_sdk_boundaries_sanitized(self):
         compiler=shutil.which("clang++") or shutil.which("c++")
         with tempfile.TemporaryDirectory() as directory:

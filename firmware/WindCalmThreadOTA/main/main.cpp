@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Compile the accessory with maintenance confined to this OTA profile.
 #include "RuntimeSupervisor.h"
+#include "BootValidation.h"
 #include "Application.h"
 #include <Arduino.h>
 #include <atomic>
@@ -43,6 +44,7 @@ using windcalm_ota::RuntimeSupervisor;
 windcalm_ota::VerifiedOta verifiedOta;
 chip::DeviceLayer::ExtendedOTARequestorDriver gatedDriver;
 std::atomic<bool> localStartupComplete{false}, otaIdle{false}, chipProbePending{false};
+std::atomic<bool> threadProvisioned{false}, threadAttached{false}; // Sampled on the CHIP thread.
 std::atomic<bool> restartPending{false}, restartCommitting{false};
 std::atomic<uint32_t> loopProgress{0}, matterProgress{0}, lastMatterProgressMs{0}, restartRequestedMs{0};
 std::atomic<uint32_t> supervisorState{0}, lastRecoveryReason{0}, recoveryBudgetCount{0};
@@ -97,6 +99,7 @@ windcalm_maintenance::Snapshot readHealth() {
   s.lightPending = health.lightPending.load(); s.lightAttributeKnown = health.lightAttributeKnown.load();
   s.lightAttribute = health.lightAttribute.load(); s.reportSeen = health.reportSeen.load();
   s.reportAgeMs = health.reportAgeMs.load(); s.lightPublicationAttempts = health.publicationAttempts.load();
+  s.commissioningLocked = windcalm::application::commissioningLockedDown();
   return s;
 }
 bool liveOtaIdle() {
@@ -125,6 +128,9 @@ bool allowNewDownload() { return !restartCommitting.load(); }
 void chipProbe(intptr_t) {
   lastMatterProgressMs.store(nowMs()); matterProgress.fetch_add(1);
   otaIdle.store(liveOtaIdle());
+  auto &connectivity = chip::DeviceLayer::ConnectivityMgr();
+  threadProvisioned.store(connectivity.IsThreadProvisioned());
+  threadAttached.store(connectivity.IsThreadAttached());
   windcalm_maintenance::publishSnapshot(nowMs());
   chipProbePending.store(false);
 }
@@ -207,18 +213,28 @@ void bootSupervisor(void *) {
   }
   if (state != ESP_OTA_IMG_PENDING_VERIFY) esp_restart();
   const int64_t begin = esp_timer_get_time(); uint32_t previous = loopProgress.load(), successfulSamples = 0;
-  while (esp_timer_get_time() - begin < 60000000) {
+  windcalm_ota::BootValidation validation;
+  while (true) {
     vTaskDelay(pdMS_TO_TICKS(100));
     const uint32_t progress = loopProgress.load();
     successfulSamples = progress != previous ? successfulSamples + 1 : 0; previous = progress;
-    // Local task progress only, never HA availability or external UART state.
-    if (localStartupComplete.load() && successfulSamples >= 100 && matterProgress.load() >= 2 &&
-        chipResponsive(nowMs()) && heap_caps_check_integrity_all(false)) {
+    // Local task progress, plus Thread re-attachment when a dataset exists.
+    // HA availability and external UART state are never inputs.
+    const bool provisioned = threadProvisioned.load(), attached = threadAttached.load();
+    // The heap walk only runs when it can lead to confirmation, not on every
+    // sample of a wait for Thread that may last minutes.
+    const bool localHealthy = localStartupComplete.load() && successfulSamples >= 100 &&
+      matterProgress.load() >= 2 && chipResponsive(nowMs()) &&
+      ((provisioned && !attached) || heap_caps_check_integrity_all(false));
+    const uint32_t elapsedMs = uint32_t((esp_timer_get_time() - begin) / 1000);
+    const auto decision = validation.tick(elapsedMs, localHealthy, provisioned, attached);
+    if (decision == windcalm_ota::BootDecision::Confirm) {
       if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
         windcalm_ota::bootHealthConfirmed(); vTaskDelete(nullptr); return;
       }
       break;
     }
+    if (decision == windcalm_ota::BootDecision::Rollback) break;
   }
   if (esp_ota_mark_app_invalid_rollback_and_reboot() != ESP_OK) esp_restart();
   vTaskDelete(nullptr);
