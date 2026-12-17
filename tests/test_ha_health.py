@@ -306,6 +306,7 @@ class MonitorTests(unittest.TestCase):
 ''')
             for name in ("identity", "known_hosts"):
                 (root / name).touch()
+            (root / "identity").chmod(0o600)
             config = {"host": "192.0.2.1", "user": "maintenance", "port": 22, "node_id": 9,
                       "identity_file": str(root / "identity"), "known_hosts_file": str(root / "known_hosts")}
             (root / "private/access/ha_ssh.json").write_text(json.dumps(config))

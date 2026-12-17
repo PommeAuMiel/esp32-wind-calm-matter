@@ -218,6 +218,9 @@ CONFIG_SECURITY_TEST_MODE=n
 CONFIG_TEST_EVENT_TRIGGER_ENABLED=n
 # Arduino's override uses the SDK base provider salt/iteration. Keep its
 # bootstrap data until a pre-start custom provider is implemented and tested.
+# The test PIN 20202021 is never advertised: PAIRING_AUTOSTART=n (enforced by
+# thread_sdk.validate_config), the window opens only with the device PIN, and
+# without device credentials basic windows are closed (Commissioning.h).
 CONFIG_ENABLE_TEST_SETUP_PARAMS=y
 CONFIG_BUILD_CHIP_TESTS=n
 CONFIG_ENABLE_CHIP_CONTROLLER_BUILD=n

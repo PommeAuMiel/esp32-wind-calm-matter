@@ -55,6 +55,25 @@ Le montage documenté utilise cette alimentation indépendante pour le XIAO.
 Ne pas supposer que l'alimentation de la carte d'origine peut fournir le courant
 nécessaire : les variantes doivent être vérifiées individuellement.
 
+### Protection de l'alimentation
+
+Recommandations, non vérifiées sur le montage du mainteneur :
+
+- **Fusible d'entrée** côté phase, en amont du HLK-PM01, de la valeur indiquée par
+  le circuit d'application de la fiche technique Hi-Link (fusible temporisé).
+  Le module n'en contient pas.
+- **Varistance** entre phase et neutre après le fusible (type 275 V AC), comme
+  dans ce même circuit d'application, contre les surtensions du réseau.
+- **Isolement** : au moins 6 mm de distance entre les pistes et fils secteur et
+  la partie basse tension (5 V, XIAO, UART), gaine ou cloison entre les deux,
+  enveloppe fermée non conductrice et serre-câbles.
+- **Référence du contrôleur d'origine** : son alimentation n'est pas forcément
+  isolée du secteur. Le GND commun du XIAO peut alors être au potentiel du
+  secteur : ne jamais brancher l'USB tant que le ventilateur est alimenté
+  (voir `firmware/WindCalmThreadOTA/USB-RECOVERY.txt`).
+- **Thermique** : le HLK-PM01 chauffe dans un volume fermé près du moteur ;
+  prévoir une aération et vérifier la température après quelques heures.
+
 Le mainteneur indique que les ajouts ont finalement été placés **à l'extérieur
 du boîtier d'origine**. Aucune photo de cette réalisation finale n'est disponible :
 fixation, enveloppe, séparation secteur/basse tension, passage des fils et

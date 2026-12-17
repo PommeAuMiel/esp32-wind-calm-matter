@@ -1,5 +1,6 @@
 """Validate the private target and SSH access; importing never reads credentials."""
 import json
+import os
 from pathlib import Path
 import re
 
@@ -28,6 +29,10 @@ def load_access(root, require_light=False):
     for key in ("identity_file", "known_hosts_file"):
         if not isinstance(config.get(key), str) or not Path(config[key]).is_file():
             raise AccessError("ssh_access_file")
+    # This key reaches the Supervisor token, hence the Matter fabric and OTA.
+    # Refuse a private key (or key handle) readable by other local users.
+    if os.name == "posix" and Path(config["identity_file"]).stat().st_mode & 0o077:
+        raise AccessError("ssh_identity_permissions")
     entity = config.get("light_entity")
     if require_light and (not isinstance(entity, str) or not re.fullmatch(r"light\.[a-z0-9_]{1,128}", entity)):
         raise AccessError("light_entity_configuration")

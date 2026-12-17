@@ -14,7 +14,7 @@ class AccessTests(unittest.TestCase):
     def test_target_and_ssh_files_are_required_unknown_secrets_are_not_propagated(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); folder = root / "private/access"; folder.mkdir(parents=True)
-            key = root / "identity"; key.touch(); known = root / "known_hosts"; known.touch()
+            key = root / "identity"; key.touch(); key.chmod(0o600); known = root / "known_hosts"; known.touch()
             config = {"host": "192.0.2.1", "user": "maintenance", "port": 22, "node_id": 7,
                       "light_entity": "light.wind_calm_lumiere", "identity_file": str(key),
                       "known_hosts_file": str(known), "token": "private_token"}
@@ -31,6 +31,11 @@ class AccessTests(unittest.TestCase):
                 with self.assertRaises(ha_access.AccessError) as error:
                     ha_access.load_access(root, require_light=True)
                 self.assertNotIn("private_", str(error.exception))
+            path.write_text(json.dumps(config))
+            key.chmod(0o640)
+            with self.assertRaises(ha_access.AccessError) as error:
+                ha_access.load_access(root, require_light=True)
+            self.assertEqual(str(error.exception), "ssh_identity_permissions")
 
     def test_capture_uses_configured_synthetic_target_and_filters_foreign_events(self):
         old_node, old_entity = capture.NODE, capture.ENTITY
