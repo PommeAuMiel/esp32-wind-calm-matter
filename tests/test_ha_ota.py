@@ -87,6 +87,51 @@ class FakeRPC:
         raise AssertionError("unexpected command")
 
 
+def signed_image(image=None, magic=0xE7, version=0x02, digest=None, pad=b"\xff"):
+    """Secure Boot v2 RSA layout as produced by espsecure sign_data (structure only)."""
+    image = esp_image() if image is None else image
+    unsigned = image + pad * (-len(image) % 0x1000)
+    sector = bytearray(b"\xff" * 0x1000)
+    sector[0], sector[1] = magic, version
+    sector[2:4] = b"\0\0"
+    sector[4:36] = digest or hashlib.sha256(unsigned).digest()
+    return bytes(unsigned) + bytes(sector)
+
+
+class SignedImageTests(unittest.TestCase):
+    def test_signed_layout_is_accepted_and_reported(self):
+        payload = signed_image()
+        value = ota.validate_image_bytes(container(payload))
+        self.assertTrue(value["signed"])
+        self.assertFalse(ota.validate_image_bytes(container())["signed"])
+
+    def test_signature_sector_tampering_is_rejected(self):
+        for payload, reason in (
+                (signed_image(magic=0x00), "esp_signature_block"),
+                (signed_image(version=0x03), "esp_signature_block"),
+                (signed_image(digest=b"\1" * 32), "esp_signature_block"),
+                (signed_image(pad=b"\0"), "esp_signature_layout"),
+                (signed_image()[:-1], "esp_signature_layout"),
+                (esp_image() + b"\xff" * 7, "esp_signature_layout")):
+            with self.subTest(reason=reason), self.assertRaises(ota.GuardError) as caught:
+                ota.validate_image_bytes(container(payload))
+            self.assertEqual(str(caught.exception), reason)
+
+    def test_unsigned_image_is_refused_once_signing_is_required(self):
+        with patch.object(ota, "REQUIRE_SIGNED", True):
+            with self.assertRaises(ota.GuardError) as caught:
+                ota.validate_image_bytes(container())
+            self.assertEqual(str(caught.exception), "esp_signature_required")
+            self.assertTrue(ota.validate_image_bytes(container(signed_image()))["signed"])
+
+    def test_release_versions_come_from_version_cmake_and_minimum(self):
+        root = Path(__file__).resolve().parents[1]
+        base, target, required = ota.release_versions(root)
+        self.assertEqual((base, target), (ota.BASE_VERSION, ota.TARGET_VERSION))
+        self.assertEqual(ota.TARGET_STRING, ota.version_label(target))
+        self.assertIs(required, ota.REQUIRE_SIGNED)
+
+
 class ImageTests(unittest.TestCase):
     def test_valid_image_is_bound_to_payload_esp_version_project_and_expected_digest(self):
         data = container()

@@ -25,6 +25,62 @@ def project_version():
     return int(number.group(1)), text.group(1)
 
 
+def signing_required_from():
+    """First release whose predecessor verifies signatures; 0 means never."""
+    match = re.search(r'set\(SIGNED_IMAGES_FROM ([0-9]+)\)', (PROJECT/"version.cmake").read_text())
+    if not match:
+        raise ValueError("Missing SIGNED_IMAGES_FROM in version.cmake")
+    return int(match.group(1))
+
+
+SIGNING_SETTINGS = ("SECURE_SIGNED_APPS_NO_SECURE_BOOT", "SECURE_SIGNED_APPS_RSA_SCHEME",
+                    "SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT", "SECURE_BOOT_BUILD_SIGNED_BINARIES")
+
+
+def resolve_signing_key(value):
+    """Signing keys stay in the ignored private/ tree and are never manifested."""
+    if value is None:
+        return None
+    path = Path(value).expanduser()
+    path = (path if path.is_absolute() else ROOT/path).resolve()
+    try:
+        path.relative_to((ROOT/"private").resolve())
+    except ValueError as error:
+        raise ValueError("The signing key must be stored under private/") from error
+    if not path.is_file():
+        raise ValueError("Signing key not found: " + str(path))
+    return path
+
+
+def signing_fragment(key):
+    """sdkconfig fragment for app signature verification without eFuses.
+
+    RSA-3072 (Secure Boot v2 format). The running app verifies the next OTA
+    image against its own signature block, so the first signed release can be
+    installed from an unsigned one; every later image needs the same key.
+    The bootloader, hardware Secure Boot and flash encryption are unchanged.
+    """
+    lines = ["CONFIG_" + name + "=y" for name in SIGNING_SETTINGS]
+    lines.append('CONFIG_SECURE_BOOT_SIGNING_KEY="' + str(key) + '"')
+    return "\n".join(lines) + "\n"
+
+
+def image_is_signed(config):
+    return all(config.get("CONFIG_" + name) == "y" for name in SIGNING_SETTINGS)
+
+
+def signature_sector(payload):
+    """Return the SBv2 RSA signature sector after checking its layout and digest."""
+    if len(payload) < 0x2000 or len(payload) % 0x1000:
+        raise ValueError("Signed application is not 4 KiB aligned")
+    sector = payload[-0x1000:]
+    if sector[0] != 0xe7 or sector[1] != 0x02:
+        raise ValueError("Missing RSA Secure Boot v2 signature block")
+    if sector[4:36] != hashlib.sha256(payload[:-0x1000]).digest():
+        raise ValueError("Signature block digest does not cover the application")
+    return sector
+
+
 BUILD = ROOT / "build" / ("WindCalmThreadOTA-" + str(project_version()[0]))
 
 
@@ -177,6 +233,12 @@ def verify_artifacts():
     app = BUILD/"windcalm-thread-ota.bin"; ota = BUILD/"windcalm-thread-ota-ota.bin"
     if not 0 < app.stat().st_size <= SLOT_BYTES:
         raise ValueError("Application exceeds OTA slot")
+    config_values = dict(line.split("=",1) for line in (BUILD/"sdkconfig").read_text().splitlines()
+                         if line.startswith("CONFIG_") and "=" in line)
+    signed = image_is_signed(config_values)
+    required_from = signing_required_from()
+    if required_from and project_version()[0] >= required_from and not signed:
+        raise ValueError("This release must be signed (SIGNED_IMAGES_FROM in version.cmake)")
     fields,payload = read_tlv_header(ota.read_bytes())
     if payload != app.read_bytes() or fields.get(4) != len(payload) or fields.get(8) != 1 or fields.get(9) != hashlib.sha256(payload).digest():
         raise ValueError("Matter payload length/SHA-256 does not match application")
@@ -203,28 +265,46 @@ def verify_artifacts():
     app_project = payload[80:112].split(b"\0",1)[0].decode()
     if app_version != version_string or app_project != "windcalm-thread-ota":
         raise ValueError("ESP app descriptor differs from Matter version/project")
+    signature_digest = None
+    if signed:
+        sector = signature_sector(payload)
+        key = resolve_signing_key(json.loads(config_values["CONFIG_SECURE_BOOT_SIGNING_KEY"]))
+        subprocess.run([str(sdk.PYTHON_ENV/"bin/python"),"-m","espsecure","verify_signature","--version","2",
+                        "--keyfile",str(key),str(app)],check=True,stdout=subprocess.DEVNULL)
+        # Public modulus and exponent identify the key without exposing it.
+        signature_digest = hashlib.sha256(sector[36:36+388]).hexdigest()
     table = (BUILD/"partition_table/partition-table.bin").read_bytes()
     entries = read_partition_table(table)
     return {"version":version,"version_string":version_string,"vendor_id":fields[0],"product_id":fields[1],
             "min_applicable_version":minimum,"max_applicable_version":maximum,
             "slot_bytes":SLOT_BYTES,"application_bytes":len(payload),"slot_margin_bytes":SLOT_BYTES-len(payload),
             "ota_bytes":ota.stat().st_size,"payload_sha256":hashlib.sha256(payload).hexdigest(),
-            "partitions":entries,"hardware_tested":False,"flashed":False}
+            "partitions":entries,"signed":signed,"signing_public_key_sha256":signature_digest,
+            "hardware_tested":False,"flashed":False}
 
 
-def run(action, build_dir=None, live=False):
+def run(action, build_dir=None, live=False, signing_key=None):
     global BUILD
     BUILD = resolve_build_dir(BUILD if build_dir is None else build_dir)
+    key = resolve_signing_key(signing_key)
+    required_from = signing_required_from()
+    if action == "build" and required_from and project_version()[0] >= required_from and key is None:
+        raise ValueError("Release " + str(project_version()[0]) + " must be signed: pass --signing-key")
     if action != "verify":
         validate_release_config((PROJECT/"sdkconfig.defaults").read_text())
         sdk.PROJECT = PROJECT; sdk.BUILD = BUILD; sdk.validate_config = validate_release_config
         env = sdk.environment(); sdk.patch_defaults(); BUILD.mkdir(parents=True,exist_ok=True)
-        defaults_hash = hashlib.sha256((PROJECT/"sdkconfig.defaults").read_bytes()).hexdigest()
+        defaults = [PROJECT/"sdkconfig.defaults"]
+        if key is not None:
+            fragment = BUILD/"sdkconfig.signing"
+            fragment.write_text(signing_fragment(key)); defaults.append(fragment)
+        defaults_hash = hashlib.sha256(b"".join(path.read_bytes() for path in defaults)).hexdigest()
         marker = BUILD/"defaults.sha256"
         if not marker.exists() or marker.read_text().strip() != defaults_hash:
             (BUILD/"sdkconfig").unlink(missing_ok=True)
         command = [str(sdk.PYTHON_ENV/"bin/python"),str(sdk.IDF/"tools/idf.py"),
-                   "-C",str(PROJECT),"-B",str(BUILD),"-D","SDKCONFIG="+str(BUILD/"sdkconfig"),action]
+                   "-C",str(PROJECT),"-B",str(BUILD),"-D","SDKCONFIG="+str(BUILD/"sdkconfig"),
+                   "-D","SDKCONFIG_DEFAULTS="+";".join(str(path) for path in defaults),action]
         log = BUILD/(action+".log")
         print("OTA profile "+action+"; log: "+str(log),flush=True)
         result = sdk.run_logged(command, log, env, ROOT, live)
@@ -282,11 +362,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action",choices=("reconfigure","build","size-components","verify"))
     parser.add_argument("--live", action="store_true", help="Stream build progress without generic flash instructions")
+    parser.add_argument("--signing-key", default=None,
+                        help="RSA-3072 PEM under private/ to sign the app (see firmware/WindCalmThreadOTA/SIGNING.md)")
     parser.add_argument("--build-dir",default=BUILD,
                         help="Release output inside build/WindCalmThreadOTA-<release> (default: %(default)s)")
     args = parser.parse_args()
     try:
-        run(args.action,args.build_dir,args.live)
+        run(args.action,args.build_dir,args.live,args.signing_key)
     except subprocess.CalledProcessError as error:
         raise SystemExit(error.returncode)
     except (ValueError,OSError) as error:

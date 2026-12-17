@@ -23,11 +23,31 @@ import time
 
 NODE = None  # Loaded from private/access/ha_ssh.json before network access.
 VID, PID = 0xFFF1, 0x8000
-BASE_VERSION, TARGET_VERSION = 40005, 40006
-BASE_STRING, TARGET_STRING = (
-    f"{version // 10000}.{(version // 100) % 100}.{version % 100}-thread-ota"
-    for version in (BASE_VERSION, TARGET_VERSION)
-)
+
+
+def version_label(version):
+    return f"{version // 10000}.{(version // 100) % 100}.{version % 100}-thread-ota"
+
+
+def release_versions(root):
+    """Single source: target from version.cmake, base from the image's -mi."""
+    profile = Path(root) / "firmware/WindCalmThreadOTA"
+    target = re.search(r"set\(PROJECT_VER_NUMBER ([0-9]+)\)", (profile / "version.cmake").read_text())
+    base = re.search(r'^CONFIG_CHIP_OTA_IMAGE_EXTRA_ARGS="-mi ([0-9]+)"$',
+                     (profile / "sdkconfig.defaults").read_text(), re.MULTILINE)
+    signed = re.search(r"set\(SIGNED_IMAGES_FROM ([0-9]+)\)", (profile / "version.cmake").read_text())
+    if not target or not base or not signed or not 0 < int(base.group(1)) < int(target.group(1)):
+        raise ValueError("release_versions")
+    signed_from = int(signed.group(1))
+    return int(base.group(1)), int(target.group(1)), bool(signed_from and int(target.group(1)) >= signed_from)
+
+
+try:
+    _SOURCE_ROOT = Path(__file__).resolve().parents[1]
+except NameError:  # Executed from source on the HA host; ssh_command injects the values.
+    _SOURCE_ROOT = None
+BASE_VERSION, TARGET_VERSION, REQUIRE_SIGNED = release_versions(_SOURCE_ROOT) if _SOURCE_ROOT else (0, 0, True)
+BASE_STRING, TARGET_STRING = version_label(BASE_VERSION), version_label(TARGET_VERSION)
 PROJECT_NAME = "windcalm-thread-ota"
 PRODUCT_NAME = "Wind Calm Thread Fan Light"
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
@@ -113,14 +133,31 @@ def validate_image_bytes(data, expected_sha256=None, parser=None):
             checksum ^= value
         offset += count
     checksum_end = (offset + 16) & ~15
-    if checksum_end + 32 != len(payload) or payload[checksum_end - 1] != checksum:
+    image_end = checksum_end + 32
+    if image_end > len(payload) or payload[checksum_end - 1] != checksum:
         raise GuardError("esp_checksum_length")
-    if not hmac.compare_digest(hashlib.sha256(payload[:checksum_end]).digest(), payload[checksum_end:]):
+    if not hmac.compare_digest(hashlib.sha256(payload[:checksum_end]).digest(), payload[checksum_end:image_end]):
         raise GuardError("esp_image_sha256")
+    signed = image_end != len(payload)
+    if signed:
+        # Secure Boot v2 RSA layout: 0xFF padding to 4 KiB, then one signature
+        # sector whose first block covers every preceding byte. The device
+        # verifies the RSA signature itself before Apply.
+        unsigned = len(payload) - 0x1000
+        if (len(payload) % 0x1000 or unsigned < image_end or unsigned - image_end >= 0x1000 or
+                payload[image_end:unsigned] != b"\xff" * (unsigned - image_end)):
+            raise GuardError("esp_signature_layout")
+        sector = payload[unsigned:]
+        if sector[0] != 0xE7 or sector[1] != 0x02 or not hmac.compare_digest(
+                bytes(sector[4:36]), hashlib.sha256(payload[:unsigned]).digest()):
+            raise GuardError("esp_signature_block")
+    if REQUIRE_SIGNED and not signed:
+        raise GuardError("esp_signature_required")
     return {"vendor_id": VID, "product_id": PID, "version": TARGET_VERSION, "version_string": TARGET_STRING,
             "min_applicable_version": BASE_VERSION, "max_applicable_version": maximum,
             "ota_bytes": len(data), "ota_sha256": digest, "payload_bytes": len(payload),
-            "payload_sha256": payload_digest.hex(), "project_name": PROJECT_NAME, "chip": "ESP32-C6"}
+            "payload_sha256": payload_digest.hex(), "project_name": PROJECT_NAME, "chip": "ESP32-C6",
+            "signed": signed}
 
 
 def read_local_image(path, expected_sha256=None):
@@ -611,11 +648,15 @@ def ssh_command(root):
         "import sys,types\n"
         "m=types.ModuleType('ha_ws_remote')\nexec({!r},m.__dict__)\nsys.modules['ha_ws_remote']=m\n"
         "ota=types.ModuleType('ha_ota')\nsys.modules['ha_ota']=ota\nexec({!r},ota.__dict__)\n"
-        "ota.NODE={!r}\nexec({!r},ota.__dict__)\n"
+        "ota.NODE={!r}\n"
+        "ota.BASE_VERSION,ota.TARGET_VERSION,ota.REQUIRE_SIGNED={!r},{!r},{!r}\n"
+        "ota.BASE_STRING,ota.TARGET_STRING=ota.version_label(ota.BASE_VERSION),ota.version_label(ota.TARGET_VERSION)\n"
+        "exec({!r},ota.__dict__)\n"
         "health=types.ModuleType('ha_health')\nsys.modules['ha_health']=health\nexec({!r},health.__dict__)\n"
         "presentation=types.ModuleType('ha_presentation')\nsys.modules['ha_presentation']=presentation\nexec({!r},presentation.__dict__)\n"
         "ota.remote_main(ota.read_tlv_header)\n"
-    ).format(ws_source, source, config["node_id"], parser_source, health_source, presentation_source)
+    ).format(ws_source, source, config["node_id"], BASE_VERSION, TARGET_VERSION, REQUIRE_SIGNED,
+             parser_source, health_source, presentation_source)
     return ssh_prefix(config) + ["python3 -u -c " + shlex.quote(payload)]
 
 
