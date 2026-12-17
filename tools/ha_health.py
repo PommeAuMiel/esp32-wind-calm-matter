@@ -24,9 +24,10 @@ _VENDOR_NAMES = (
     "free_heap_bytes", "minimum_free_heap_bytes", "largest_free_block_bytes",
     "light_known", "light_confirmed", "light_pending", "light_attribute_known",
     "light_attribute", "report_seen", "report_age_ms", "light_publication_attempts",
+    "commissioning_locked",
 )
 VENDOR_FIELDS = {"0/{}/{}".format(HEALTH_CLUSTER, index):
-                 (name, bool if index in (1, 13, 15, 19, 20, 21, 22, 23, 24) else 0xFFFFFFFF)
+                 (name, bool if index in (1, 13, 15, 19, 20, 21, 22, 23, 24, 27) else 0xFFFFFFFF)
                  for index, name in enumerate(_VENDOR_NAMES)}
 SUPERVISOR_STATES = {0: "starting", 1: "healthy", 2: "updating", 3: "suspect", 4: "holdoff", 5: "recovering"}
 RECOVERY_REASONS = {0: "none", 1: "startup_stalled", 2: "loop_stalled", 3: "matter_stalled",
@@ -237,7 +238,7 @@ class HealthTracker:
             alerts.append("thread_role_unavailable")
         elif role not in (2, 3, 4, 5, 6):
             alerts.append("thread_not_attached")
-        native_available = values.get("health_schema") in (1, 2)
+        native_available = values.get("health_schema") in (1, 2, 3)
         if sample["version"] == ota.TARGET_VERSION and not native_available:
             alerts.append("native_health_unavailable")
         if native_available:
@@ -253,6 +254,8 @@ class HealthTracker:
                 alerts.append("controller_not_ready")
             if values.get("known_mask") is not None and values["known_mask"] != 0x3F:
                 alerts.append("controller_state_incomplete")
+            if values.get("commissioning_locked") is True:
+                alerts.append("commissioning_locked")
             if values.get("restart_pending") is True:
                 alerts.append("restart_pending")
             for name in _COUNTERS:

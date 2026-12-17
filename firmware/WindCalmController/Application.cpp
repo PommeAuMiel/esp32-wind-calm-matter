@@ -58,6 +58,7 @@ char usbLine[48]{};
 size_t usbLength = 0;
 bool usbOverflow = false;
 bool pairingRequested = false;
+std::atomic<bool> commissioningLocked{false};
 bool lightSnapshotRequested = false;
 uint32_t lightPublishAttempts = 0, lightPublishErrors = 0;
 struct LightSyncSnapshot {
@@ -170,7 +171,11 @@ void begin(const Config &config) {
   // HWCDC's default retries can otherwise stall control for seconds per line.
   Serial.setTxTimeoutMs(0);
   windcalm::CommissioningCredentials expectedCredentials;
-  if (!configureDeviceCommissioning(expectedCredentials)) fail("Commissioning credentials unavailable; no default PIN fallback");
+  // A damaged credential blob must neither fall back to a test PIN nor brick a
+  // node that is already commissioned. Without credentials, BLE commissioning
+  // is never started and the decision is taken once the fabric table is known.
+  const bool credentialsReady = configureDeviceCommissioning(expectedCredentials);
+  if (!credentialsReady && !Matter.setBLECommissioningEnabled(false)) fail("Commissioning lockdown");
   pinMode(LED_BUILTIN, OUTPUT); digitalWrite(LED_BUILTIN, HIGH);
   tuya.setRxBufferSize(1024); tuya.setTxBufferSize(1024);
   tuya.begin(9600, SERIAL_8N1, TuyaRx, TuyaTx);
@@ -217,7 +222,14 @@ void begin(const Config &config) {
   },nullptr);
   if (config.beforeMatterBegin && !config.beforeMatterBegin()) fail("Maintenance endpoint initialization");
   Matter.begin();
-  if (!verifyDeviceCommissioning(expectedCredentials)) fail("Commissioning override failed; commissioning closed");
+  if (!credentialsReady || !verifyDeviceCommissioning(expectedCredentials)) {
+    // Fail closed for an unprovisioned node; keep a commissioned one running
+    // with basic commissioning windows closed. A 5 s BOOT hold erases NVS and
+    // regenerates credentials on the next start.
+    if (!enterCommissioningLockdown()) fail("Commissioning credentials unavailable; commissioning closed");
+    commissioningLocked.store(true);
+    Serial.println("SECURITY: commissioning credentials unavailable; operating with basic commissioning locked");
+  }
   controller.start(millis());
   Serial.printf("TUYA_UART: baud=9600 tx=D4/GPIO%d rx=D5/GPIO%d startup_controls=0\n", TuyaTx, TuyaRx);
   Serial.printf("ENDPOINTS: light=%u fan=%u thread=%u\n", light.getEndPointId(), fan.getEndPointId(), Matter.getNetworkEndPointId(MATTER_NETWORK_THREAD));
@@ -309,7 +321,7 @@ void tick() {
     }
     if (pairingRequested) {
       pairingRequested = false; pairingResponse = true;
-      if (!Matter.isDeviceCommissioned()) pairing = Matter.getManualPairingCode();
+      if (!Matter.isDeviceCommissioned() && !commissioningLocked.load()) pairing = Matter.getManualPairingCode();
     }
     if (lightSnapshotRequested || (status && diagnostics.enabled)) {
       lightSnapshotRequested = false; lightSnapshot = true;
@@ -355,6 +367,7 @@ Snapshot snapshot() {
     controller.session.recoveries, controller.session.reportRevision, controller.timeouts,
     lightPublishErrors, lightPublishAttempts, controller.session.generation};
 }
+bool commissioningLockedDown() { return commissioningLocked.load(); }
 bool endpointsMatch() {
   return light.getEndPointId() == 1 && fan.getEndPointId() == 2 && beeps.getEndPointId() == 3;
 }

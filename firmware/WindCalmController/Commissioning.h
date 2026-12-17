@@ -59,3 +59,28 @@ inline bool verifyDeviceCommissioning(const windcalm::CommissioningCredentials &
   chip::DeviceLayer::PlatformMgr().UnlockChipStack();
   return ok;
 }
+
+// Without verified device credentials the provider may still hold the SDK test
+// PIN. A basic window would then accept that PIN, so it is closed whenever one
+// opens (for example after the last fabric is removed). An enhanced window
+// carries a verifier chosen by an authenticated administrator and stays allowed.
+inline void closeBasicCommissioningWindow(const chip::DeviceLayer::ChipDeviceEvent *event, intptr_t) {
+  if (event->Type != chip::DeviceLayer::DeviceEventType::kCommissioningWindowOpened) return;
+  auto &window = chip::Server::GetInstance().GetCommissioningWindowManager();
+  if (window.CommissioningWindowStatusForCluster() ==
+      chip::app::Clusters::AdministratorCommissioning::CommissioningWindowStatusEnum::kBasicWindowOpen)
+    window.CloseCommissioningWindow();
+}
+
+// Credentials unavailable or not applied. An unprovisioned node stays closed
+// and returns false (caller fails closed). A node that already belongs to a
+// fabric keeps operating: its CASE identity does not depend on the setup PIN.
+inline bool enterCommissioningLockdown() {
+  chip::DeviceLayer::PlatformMgr().LockChipStack();
+  chip::Server::GetInstance().GetCommissioningWindowManager().CloseCommissioningWindow();
+  const bool commissioned = chip::Server::GetInstance().GetFabricTable().FabricCount() > 0;
+  const bool guarded = commissioned &&
+      chip::DeviceLayer::PlatformMgr().AddEventHandler(closeBasicCommissioningWindow, 0) == CHIP_NO_ERROR;
+  chip::DeviceLayer::PlatformMgr().UnlockChipStack();
+  return guarded;
+}

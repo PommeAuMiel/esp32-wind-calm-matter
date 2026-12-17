@@ -8,8 +8,8 @@
 namespace windcalm_maintenance {
 constexpr uint32_t HealthClusterId = 0xFFF1FC00;
 constexpr uint16_t RestartActionId = 1;
-constexpr uint32_t HealthSchema = 2;
-constexpr uint32_t LastHealthAttribute = 26;
+constexpr uint32_t HealthSchema = 3;
+constexpr uint32_t LastHealthAttribute = 27;
 
 struct Snapshot {
   bool tuyaReady = false;
@@ -24,6 +24,7 @@ struct Snapshot {
   bool lightKnown = false, lightConfirmed = false, lightPending = false;
   bool lightAttributeKnown = false, lightAttribute = false, reportSeen = false;
   uint32_t reportAgeMs = UINT32_MAX, lightPublicationAttempts = 0;
+  bool commissioningLocked = false; // Schema 3: running without setup credentials.
 };
 
 inline bool restartAllowed(const Snapshot &s) {
@@ -61,13 +62,14 @@ inline bool healthValue(const Snapshot &s, uint32_t attribute, uint32_t &value) 
     case 24: value = s.reportSeen; break;
     case 25: value = s.reportAgeMs; break;
     case 26: value = s.lightPublicationAttempts; break;
+    case 27: value = s.commissioningLocked; break;
     default: return false;
   }
   return true;
 }
 
 inline bool booleanHealthAttribute(uint32_t attribute) {
-  return attribute == 1 || attribute == 13 || attribute == 15 || (attribute >= 19 && attribute <= 24);
+  return attribute == 1 || attribute == 13 || attribute == 15 || (attribute >= 19 && attribute <= 24) || attribute == 27;
 }
 
 inline bool slowHealthAttribute(uint32_t attribute) {

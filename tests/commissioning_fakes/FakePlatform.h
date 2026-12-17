@@ -9,13 +9,16 @@ namespace Fake {
 struct State {
   std::vector<uint8_t> blob;
   bool beginOK = true, writeOK = true, corruptReadback = false, pinOK = true;
-  bool entropy = false, closed = false;
-  unsigned fills = 0, pinCalls = 0, locks = 0;
+  bool entropy = false, closed = false, basicWindow = false;
+  unsigned fills = 0, pinCalls = 0, locks = 0, fabrics = 0, handlers = 0, closes = 0;
+  int handlerError = 0;
+  void (*handler)(const void *, intptr_t) = nullptr;
   uint32_t pin = 0; uint16_t discriminator = 0;
 };
 inline State state;
 }
 inline constexpr int CHIP_NO_ERROR = 0;
+using CHIP_ERROR = int;
 class Preferences {
  public:
   bool begin(const char *name, bool) { assert(!strcmp(name,"wc-security")); return Fake::state.beginOK; }
@@ -53,11 +56,23 @@ class FakeMatter {
 };
 inline FakeMatter Matter;
 namespace chip {
+namespace app::Clusters::AdministratorCommissioning {
+enum class CommissioningWindowStatusEnum { kWindowNotOpen, kEnhancedWindowOpen, kBasicWindowOpen };
+}
 namespace DeviceLayer {
+enum class DeviceEventType { kCommissioningWindowOpened, kFabricRemoved };
+struct ChipDeviceEvent { DeviceEventType Type; };
 class Manager {
  public:
+  using Handler = void (*)(const ChipDeviceEvent *, intptr_t);
   void LockChipStack() { ++Fake::state.locks; }
   void UnlockChipStack() { assert(Fake::state.locks); --Fake::state.locks; }
+  CHIP_ERROR AddEventHandler(Handler handler, intptr_t) {
+    assert(Fake::state.locks);
+    if (Fake::state.handlerError) return Fake::state.handlerError;
+    ++Fake::state.handlers; Fake::state.handler = reinterpret_cast<void (*)(const void *, intptr_t)>(handler);
+    return CHIP_NO_ERROR;
+  }
 };
 inline Manager &PlatformMgr() { static Manager manager; return manager; }
 class Provider {
@@ -69,13 +84,25 @@ inline Provider *GetCommissionableDataProvider() { static Provider provider; ret
 }
 class Window {
  public:
-  void CloseCommissioningWindow() { assert(Fake::state.locks); Fake::state.closed = true; }
+  void CloseCommissioningWindow() {
+    assert(Fake::state.locks); Fake::state.closed = true; Fake::state.basicWindow = false; ++Fake::state.closes;
+  }
+  app::Clusters::AdministratorCommissioning::CommissioningWindowStatusEnum CommissioningWindowStatusForCluster() const {
+    using E = app::Clusters::AdministratorCommissioning::CommissioningWindowStatusEnum;
+    return Fake::state.basicWindow ? E::kBasicWindowOpen : E::kEnhancedWindowOpen;
+  }
+};
+class Fabrics {
+ public:
+  unsigned FabricCount() const { assert(Fake::state.locks); return Fake::state.fabrics; }
 };
 class Server {
  public:
   static Server &GetInstance() { static Server server; return server; }
   Window &GetCommissioningWindowManager() { return window; }
+  Fabrics &GetFabricTable() { return fabrics; }
  private:
   Window window;
+  Fabrics fabrics;
 };
 }
