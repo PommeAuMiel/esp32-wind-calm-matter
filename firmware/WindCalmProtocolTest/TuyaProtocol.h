@@ -79,13 +79,19 @@ class Parser {
   }
 };
 
+// Bits of Snapshot::known and of a report mask: datapoints confirmed by the MCU.
+namespace KnownBit {
+constexpr uint8_t Light = 1, Fan = 2, Speed = 4, Direction = 8, Temperature = 16, Beeps = 32;
+}
+
 // Reference profile NOT VALIDATED ON OUR CB3S / GL-FS-XR018 unit.
 // Presence flags distinguish unknown startup state from OFF; speed may remain 1..6 while OFF.
 struct Snapshot {
   bool light = false, fan = false, beeps = false;
   uint16_t temperature = 500;
   uint8_t speed = 0, direction = 0, known = 0;
-  bool complete() const { return (known & 15) == 15; }
+  bool complete() const { constexpr uint8_t core = KnownBit::Light | KnownBit::Fan | KnownBit::Speed | KnownBit::Direction;
+    return (known & core) == core; }
 };
 inline bool decodeDatapoints(const uint8_t *data, size_t length, Snapshot &state, uint8_t *present = nullptr) {
   if (length > MaxPayload || (length && !data)) return false;
@@ -103,24 +109,24 @@ inline bool decodeDatapoints(const uint8_t *data, size_t length, Snapshot &state
         (type == 5 && n != 1 && n != 2 && n != 4)) return false;
     if (id == 20 || id == 60 || id == 66) {
       if (type != 1) return false;
-      if (id == 20) { next.light = value[0]; next.known |= 1; mask |= 1; }
-      else if (id == 60) { next.fan = value[0]; next.known |= 2; mask |= 2; }
-      else { next.beeps = value[0]; next.known |= 32; mask |= 32; }
+      if (id == 20) { next.light = value[0]; next.known |= KnownBit::Light; mask |= KnownBit::Light; }
+      else if (id == 60) { next.fan = value[0]; next.known |= KnownBit::Fan; mask |= KnownBit::Fan; }
+      else { next.beeps = value[0]; next.known |= KnownBit::Beeps; mask |= KnownBit::Beeps; }
     } else if (id == 62) {
       if (type != 2) return false;
       const uint32_t v = (uint32_t(value[0]) << 24) | (uint32_t(value[1]) << 16) |
                          (uint32_t(value[2]) << 8) | value[3];
       if (v < 1 || v > 6) return false;
-      next.speed = uint8_t(v); next.known |= 4; mask |= 4;
+      next.speed = uint8_t(v); next.known |= KnownBit::Speed; mask |= KnownBit::Speed;
     } else if (id == 23) {
       if (type != 2) return false;
       const uint32_t v = (uint32_t(value[0]) << 24) | (uint32_t(value[1]) << 16) |
                          (uint32_t(value[2]) << 8) | value[3];
       if (v > 1000) return false;
-      next.temperature = uint16_t(v); next.known |= 16; mask |= 16;
+      next.temperature = uint16_t(v); next.known |= KnownBit::Temperature; mask |= KnownBit::Temperature;
     } else if (id == 63) {
       if (type != 4 || value[0] > 1) return false;
-      next.direction = value[0]; next.known |= 8; mask |= 8;
+      next.direction = value[0]; next.known |= KnownBit::Direction; mask |= KnownBit::Direction;
     }
     // DP64 timer and unknown IDs: structurally validate, then ignore.
     offset += n;

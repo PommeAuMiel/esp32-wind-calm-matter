@@ -188,13 +188,13 @@ void begin(const Config &config) {
   if (!beeps.begin(false)) fail("Beeps endpoint");
   light.onTemperature([](uint16_t value) {
     if (publishing) return true;
-    if (!ready.load() || !(known.load() & 16)) return false;
+    if (!ready.load() || !(known.load() & windcalm::KnownBit::Temperature)) return false;
     mailbox.temperatureValue = value; mailbox.temperatureGeneration = generation.load(); mailbox.temperature = true;
     return true;
   });
   beeps.onChange([](bool enabled) {
     if (publishing) return true;
-    if (!ready.load() || !(known.load() & 32)) return false;
+    if (!ready.load() || !(known.load() & windcalm::KnownBit::Beeps)) return false;
     mailbox.beepsValue = enabled; mailbox.beepsGeneration = generation.load(); mailbox.beeps = true;
     return true;
   });
@@ -305,9 +305,9 @@ void tick() {
         if (!lightOk) ++lightPublishErrors;
         ok &= lightOk;
       }
-      if ((controller.session.confirmed.known & 16) && !controller.temperaturePending)
+      if ((controller.session.confirmed.known & windcalm::KnownBit::Temperature) && !controller.temperaturePending)
         ok &= light.reportTemperature(controller.session.confirmed.temperature);
-      if ((controller.session.confirmed.known & 32) && !controller.beepsPending)
+      if ((controller.session.confirmed.known & windcalm::KnownBit::Beeps) && !controller.beepsPending)
         ok &= beeps.setOnOff(controller.session.confirmed.beeps);
       ok &= fan.reportDetails(controller.level(),controller.session.confirmed.direction,
                               controller.fanPending,controller.directionPending);
@@ -326,7 +326,7 @@ void tick() {
     if (lightSnapshotRequested || (status && diagnostics.enabled)) {
       lightSnapshotRequested = false; lightSnapshot = true;
       lightSync.time = now; lightSync.revision = controller.session.reportRevision;
-      lightSync.known = bool(controller.session.confirmed.known & 1);
+      lightSync.known = bool(controller.session.confirmed.known & windcalm::KnownBit::Light);
       lightSync.confirmed = controller.session.confirmed.light;
       lightSync.pending = controller.lightPending;
       lightSync.cached = light.getOnOff();
@@ -342,7 +342,7 @@ void tick() {
   if (status && Serial) {
     Serial.printf("STATUS: commissioned=%u thread=%u simulator=0 tuya_ready=%u phase=%u generation=%lu known=0x%02x\n", commissioned, thread, controller.session.ready(), unsigned(controller.session.phase), (unsigned long)controller.session.generation, controller.session.confirmed.known);
     Serial.printf("TUYA: rx_frames=%lu tx_frames=%lu control_tx=%lu checksum_errors=%lu rejected=%lu recoveries=%lu fan=%u speed=%u light=%u fan_pending=%u light_pending=%u confirmations=%lu cancellations=%lu timeouts=%lu\n", (unsigned long)controller.session.parser.stats.frames, (unsigned long)txCount, (unsigned long)controlTx, (unsigned long)controller.session.parser.stats.checksumErrors, (unsigned long)controller.session.rejected, (unsigned long)controller.session.recoveries, controller.session.confirmed.fan, controller.session.confirmed.speed, controller.session.confirmed.light, controller.fanPending, controller.lightPending, (unsigned long)controller.confirmations, (unsigned long)controller.cancellations, (unsigned long)controller.timeouts);
-    Serial.printf("LIGHT_DETAILS: temperature=%u temperature_known=%u temperature_pending=%u beeps=%u beeps_known=%u beeps_pending=%u firmware=%s\n",controller.session.confirmed.temperature,bool(controller.session.confirmed.known & 16),controller.temperaturePending,controller.session.confirmed.beeps,bool(controller.session.confirmed.known & 32),controller.beepsPending,firmwareVersion);
+    Serial.printf("LIGHT_DETAILS: temperature=%u temperature_known=%u temperature_pending=%u beeps=%u beeps_known=%u beeps_pending=%u firmware=%s\n",controller.session.confirmed.temperature,bool(controller.session.confirmed.known & windcalm::KnownBit::Temperature),controller.temperaturePending,controller.session.confirmed.beeps,bool(controller.session.confirmed.known & windcalm::KnownBit::Beeps),controller.beepsPending,firmwareVersion);
     Serial.printf("FAN_DETAILS: level=%u direction=%u direction_pending=%u reverse_allowed=%u diag_enabled=%u diag_dropped=%lu firmware=%s\n",controller.level(),controller.session.confirmed.direction,controller.directionPending,controller.mayReverse(now),diagnostics.enabled,(unsigned long)diagnostics.dropped,firmwareVersion);
   }
   if (pairingResponse && Serial) {
@@ -360,7 +360,7 @@ void tick() {
 }
 
 Snapshot snapshot() {
-  return {controller.session.ready(), bool(controller.session.confirmed.known & 1),
+  return {controller.session.ready(), bool(controller.session.confirmed.known & windcalm::KnownBit::Light),
     controller.session.confirmed.light, controller.lightPending, observedLightAttributeKnown,
     observedLightAttribute, controller.session.confirmed.known,
     controller.session.parser.stats.checksumErrors, controller.session.rejected,
