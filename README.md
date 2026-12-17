@@ -58,6 +58,7 @@ fourni. Adaptez sa présentation et remplacez les identifiants par vos entités.
 - [Maintenance, diagnostics et récupération USB](home-assistant/MAINTENANCE.txt).
 - [Portée des validations](VERIFICATION.txt) et [vérifications avant installation définitive](PRODUCTION.txt).
 - [Sécurité et contact privé](SECURITY.md).
+- [Signature optionnelle des images OTA](firmware/WindCalmThreadOTA/SIGNING.md) et [intervention USB de durcissement](docs/USB-HARDENING.md).
 
 Les mises à jour OTA conservent l'appairage lors d'une mise à jour compatible.
 Une panne matérielle ou un appareil devenu injoignable peut toutefois nécessiter
